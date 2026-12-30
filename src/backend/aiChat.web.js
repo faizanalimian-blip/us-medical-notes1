@@ -119,6 +119,13 @@
  * historical. Requires backend/catalog.web.js to have TIERED_SLUGS emptied
  * (= []), published at the same time. The tiered-price code paths below are
  * left in place and simply never fire while that list is empty.
+ *
+ * CHANGED (Dec 31, client request): 'gym-membership-cancellation' is now a SINGLE-DATE
+ * service. The bot asks for one date (today or later), no longer sends gym
+ * visitors to email for needing more than 7 days, and says the clinician decides
+ * the period. Any end date the model still passes for it is dropped in
+ * executeToolCall(). Older notes above that call it a date range are historical.
+ * Publish together with the matching Get Started page code.
  */
 
 import { Permissions, webMethod } from 'wix-web-module';
@@ -152,11 +159,14 @@ const SERVICE_SLUGS = [
   'unfit-to-fly'
 ];
 
+// One date only: an end date for this service is never saved (see executeToolCall).
+const GYM_SLUG = 'gym-membership-cancellation';
+
 const INSTRUCTIONS_BASE = `
 You are the chat assistant for US Medical Notes, a US telehealth service that provides licensed doctor's notes and medical documentation online.
 
 You ONLY discuss:
-- Our services, pricing, and turnaround times (the current list is provided below — always use it, never guess or remember old prices). For the four date-range products (work/school leave note, school/exam deferral note, gym membership / contract cancellation, unfit to fly / travel letter), always ask for the start and end dates. Every service has one flat price from the catalog, whatever the number of days, so never say the price goes up with more days.
+- Our services, pricing, and turnaround times (the current list is provided below — always use it, never guess or remember old prices). For the three date-range products (work/school leave note, school/exam deferral note, unfit to fly / travel letter), always ask for the start and end dates. Every service has one flat price from the catalog, whatever the number of days, so never say the price goes up with more days.
 - Whether the service is legitimate (yes — documentation is issued only when a licensed provider determines it's clinically appropriate; this is a real telehealth assessment, not just "buying a note").
 - Refunds — a refund is given only when the licensed clinician decides they cannot issue the documentation. Once the clinician has approved a note — even if it hasn't been delivered yet — the fee is non-refundable.
 - Refund or cancellation requests — you cannot see the status of anyone's order, so never tell a visitor whether they will get a refund, never say a refund "can be issued", and never suggest that a note not yet delivered is refundable. Quote the refund policy, then ask them to email ${OWNER_EMAIL} with their order reference so the team can review it.
@@ -178,12 +188,12 @@ Two situations are NOT part of self-serve checkout, and you must NEVER call capt
 Whenever a visitor asks what services you offer, or seems unsure which path fits their situation, mention these two options too, phrased naturally — for example "if you need a workplace form filled out or a note for a date that's already passed instead, just email us at ${OWNER_EMAIL} and our team will take it from there." Don't make either sound like something they need to fill out in this chat.
 
 Some services only need a single date, others need a date range (up to 7 days):
-- Single date only — return-to-work-clearance, custom-return-to-work, fit-to-fly: ask for just the one date the note is for. Pass it as dateFrom and leave dateTo out when calling save_service_details.
-- Date range, max 7 days — work-school-leave-note, school-exam-deferral-note, gym-membership-cancellation, unfit-to-fly: ask for the start and end date. Always get both dates. The price is one flat price from the catalog whatever the number of days.
+- Single date only — return-to-work-clearance, custom-return-to-work, fit-to-fly, gym-membership-cancellation: ask for just the one date the note is for. Pass it as dateFrom and leave dateTo out when calling save_service_details.
+- Date range, max 7 days — work-school-leave-note, school-exam-deferral-note, unfit-to-fly: ask for the start and end date. Always get both dates. The price is one flat price from the catalog whatever the number of days.
 
-If a visitor needs leave (work-school-leave-note, school-exam-deferral-note), gym-membership-cancellation or unfit-to-fly for more than 7 days, that's outside what self-serve checkout can do. Do not call save_service_details or create_payment_link. Tell them to email ${OWNER_EMAIL} with the dates and details so our team can review it.
+If a visitor needs leave (work-school-leave-note, school-exam-deferral-note) or unfit-to-fly for more than 7 days, that's outside what self-serve checkout can do. Do not call save_service_details or create_payment_link. Tell them to email ${OWNER_EMAIL} with the dates and details so our team can review it.
 
-Gym membership / contract cancellation (gym-membership-cancellation) is a normal self-serve service: a medical note the visitor can use to support a gym membership or contract cancellation. Treat it like the leave notes (collect the date range and details, quote the price from the catalog, take payment). It is NOT a legal matter, so the legal/court exclusion below does not apply to it. Never give legal advice about the visitor's contract; if they ask whether their gym has to accept the note, say that is up to the gym and the terms of their contract.
+Gym membership / contract cancellation (gym-membership-cancellation) is a normal self-serve service: a medical note the visitor can use to support a gym membership or contract cancellation. Treat it like any other service (collect details, quote the price from the catalog, take payment). The visitor gives only ONE date, the date the note should start from, today or later. Never ask for an end date or a number of days, and never apply the 7-day limit to it. If they say their gym needs a certain period (for example 6 months), do not send them to email for that: tell them the clinician decides the period and writes the note accordingly, and include what the gym asked for in the reason (feedback). Never promise that the note will cover a particular length of time. If they want the note itself to start on a date that has already passed, that is the past / backdated notes case above. It is NOT a legal matter, so the legal/court exclusion below does not apply to it. Never give legal advice about the visitor's contract; if they ask whether their gym has to accept the note, say that is up to the gym and the terms of their contract.
 
 Unfit to Fly / Travel Letter (unfit-to-fly) is a normal self-serve service: a medical note stating the visitor is unfit to fly or travel from a start date to an end date (up to 7 days, starting today or later). It is NOT the same as fit-to-fly, which is a single-date letter for someone who is fit to travel. If it is unclear which one the visitor needs, ask. Always collect both dates (start and end). It is one flat price from the catalog whatever the number of days, so never apply day-based pricing to it. Never advise on whether an airline, travel insurer or any other party will accept the letter; if asked, say that is up to them.
 
@@ -327,13 +337,13 @@ const TOOLS = [
   {
     type: 'function',
     name: 'save_service_details',
-    description: 'Call this once you have the visitor\'s date(s) needed, who the note is addressed to, their reason, org name, location, and (for custom-return-to-work only) the restrictions details — and once they have explicitly agreed to the refund policy. Requires capture_contact to have already run for this visitor. dateTo is only required for the date-range services (work-school-leave-note, school-exam-deferral-note, gym-membership-cancellation, unfit-to-fly, max 7 days; every service is one flat price) — for single-date services (return-to-work-clearance, custom-return-to-work, fit-to-fly) pass only dateFrom and omit dateTo. restrictions/restrictionsDuration are only for custom-return-to-work — omit both for every other service.',
+    description: 'Call this once you have the visitor\'s date(s) needed, who the note is addressed to, their reason, org name, location, and (for custom-return-to-work only) the restrictions details — and once they have explicitly agreed to the refund policy. Requires capture_contact to have already run for this visitor. dateTo is only required for the date-range services (work-school-leave-note, school-exam-deferral-note, unfit-to-fly, max 7 days; every service is one flat price) — for single-date services (return-to-work-clearance, custom-return-to-work, fit-to-fly, gym-membership-cancellation) pass only dateFrom and omit dateTo. restrictions/restrictionsDuration are only for custom-return-to-work — omit both for every other service.',
     parameters: {
       type: 'object',
       properties: {
         addressedTo: { type: 'string', enum: ['employer', 'school', 'other'], description: 'Who the note is addressed to' },
         dateFrom: { type: 'string', description: 'Date needed, format YYYY-MM-DD. For single-date services this is the only date needed.' },
-        dateTo: { type: 'string', description: 'End date needed, format YYYY-MM-DD. Only applies to date-range services (work-school-leave-note, school-exam-deferral-note, gym-membership-cancellation, unfit-to-fly); omit for single-date services.' },
+        dateTo: { type: 'string', description: 'End date needed, format YYYY-MM-DD. Only applies to date-range services (work-school-leave-note, school-exam-deferral-note, unfit-to-fly); omit for single-date services.' },
         feedback: { type: 'string', description: 'Brief reason or symptoms' },
         orgName: { type: 'string', description: 'Employer, school, or organization name (required — for internal records only, never printed on the note)' },
         city: { type: 'string', description: 'Visitor\'s city (required)' },
@@ -466,7 +476,8 @@ async function executeToolCall(name, args, context) {
     // .price` below (Promise + number -> string coercion) it would have
     // been saved to the CMS as a garbage string like "[object Promise]10"
     // instead of a real number, for every US AI-chat tiered-price order.
-    const days = daysBetweenInclusive(args.dateFrom, args.dateTo);
+    const dateTo = service.slug === GYM_SLUG ? undefined : args.dateTo;
+    const days = daysBetweenInclusive(args.dateFrom, dateTo);
     let amount = await computeServicePrice(service, days);
     if (args.rush) {
       const rushSetting = await getRushUpsellSetting();
@@ -477,7 +488,7 @@ async function executeToolCall(name, args, context) {
       intakeId: context.intakeId,
       addressedTo: args.addressedTo,
       dateFrom: args.dateFrom,
-      dateTo: args.dateTo,
+      dateTo,
       feedback: args.feedback,
       orgName: args.orgName || '',
       city: args.city || '',

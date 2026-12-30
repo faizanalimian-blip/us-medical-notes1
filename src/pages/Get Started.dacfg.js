@@ -113,6 +113,13 @@
  * number of days. Only the over-7-days wording (RANGE_ERROR_TEXT) changed: it
  * now names leave and unfit-to-fly. Requires the matching intake.web.js and
  * aiChat.web.js (same wording / new slug) to be published at the same time.
+ *
+ * CHANGED (Dec 31, client request): 'gym-membership-cancellation' is now a SINGLE-DATE
+ *   product. Gyms usually want a long period (often 6 months), so a start/end
+ *   range capped at 7 days confused customers. They now pick one date (today or
+ *   later) and the clinician decides the period. #dateFromInput's label reads
+ *   "Date needed" for this product only, see applyProductUIBranching().
+ *   Publish together with the matching aiChat.web.js.
  */
 
 import wixLocation from 'wix-location';
@@ -133,12 +140,17 @@ const REVERSED_RANGE_ERROR_TEXT = `The end date can't be before the start date.`
 
 // Products that only ever need a single date (#dateFromInput) — #dateToInput
 // is collapsed entirely for these, not just left optional. Every other
-// product keeps the date-range picker (the 2 tiered leave-note products,
-// gym cancellation, and 'unfit-to-fly', which is intentionally NOT listed
+// product keeps the date-range picker (the 2 leave-note products and
+// 'unfit-to-fly', which is intentionally NOT listed
 // here so it gets a start + end date but stays one flat price).
-const SINGLE_DATE_SLUGS = ['return-to-work-clearance', 'custom-return-to-work', 'fit-to-fly'];
+const SINGLE_DATE_SLUGS = ['return-to-work-clearance', 'custom-return-to-work', 'fit-to-fly', 'gym-membership-cancellation'];
 // Only Custom RTW asks the 2 extra restrictions questions.
 const RESTRICTIONS_SLUGS = ['custom-return-to-work'];
+
+// Gym only: with no end date next to it, "Date needed from" reads oddly.
+const GYM_SLUG = 'gym-membership-cancellation';
+const GYM_DATE_LABEL = 'Date needed';
+let defaultDateFromLabel = null; // the editor's own label, remembered so other products get it back
 
 function isSingleDateProduct(slug) {
   return SINGLE_DATE_SLUGS.includes(slug);
@@ -431,6 +443,9 @@ function applyProductUIBranching(slug) {
   } else {
     $w('#dateToInput').expand();
   }
+
+  if (defaultDateFromLabel === null) defaultDateFromLabel = $w('#dateFromInput').label;
+  $w('#dateFromInput').label = slug === GYM_SLUG ? GYM_DATE_LABEL : defaultDateFromLabel;
 
   if (needsRestrictionsFields(slug)) {
     $w('#restrictionsInput').expand();
